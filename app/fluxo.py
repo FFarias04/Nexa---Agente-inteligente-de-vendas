@@ -5,7 +5,6 @@ from app.llm import interpretar
 
 
 def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
-    # 1. Obter ou criar conversa
     conversa = db.query(Conversa).filter(Conversa.telefone == telefone).first()
     if not conversa:
         conversa = Conversa(telefone=telefone, estado="inicio", rascunho="{}")
@@ -13,7 +12,6 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
         db.commit()
         db.refresh(conversa)
 
-    # 2. Verificar atendimento humano
     if conversa.atendimento_humano:
         return "Atendente humano já foi acionado para esta conversa."
 
@@ -23,14 +21,12 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
     confirmacao = resultado_llm.get("confirmacao")
     texto_limpo = texto.strip().lower()
 
-    # 3. Caso complexo tem prioridade máxima em qualquer estado
     if intencao == "caso_complexo":
         conversa.atendimento_humano = True
         db.add(Log(telefone=telefone, evento="TRANSFERENCIA", detalhes=f"Caso complexo: {texto}"))
         db.commit()
         return "Sua solicitação requer atendimento especializado. Estou transferindo você para um atendente humano."
 
-    # 4. Se já está aguardando confirmação, trata o Sim/Não ANTES de montar pedido de novo
     if conversa.estado == "aguardando_confirmacao":
         if confirmacao == "sim" or texto_limpo in ["sim", "s", "confirmo", "pode fechar", "ok"]:
             prod = db.query(Produto).filter(
@@ -74,7 +70,6 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
             db.commit()
             return "Pedido cancelado. O que você gostaria de pedir ou alterar?"
 
-    # 5. Dúvida sobre catálogo/preços
     if intencao == "duvida":
         produto_nome = resultado_llm.get("produto")
         if produto_nome:
@@ -93,7 +88,6 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
         db.commit()
         return resposta
 
-    # 6. Montar pedido
     if intencao == "montar_pedido":
         for chave in ["produto", "cor", "tamanho", "quantidade"]:
             if resultado_llm.get(chave) is not None:
