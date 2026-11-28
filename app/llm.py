@@ -6,7 +6,6 @@ from google import genai
 from google.genai import types
 import ollama
 
-# Carrega as variáveis do arquivo .env
 load_dotenv()
 
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").lower()
@@ -28,7 +27,7 @@ SCHEMA_PADRAO = {
 def _montar_prompt(mensagem: str, rascunho: dict) -> str:
     return f"""Você é o interpretador de mensagens de uma loja de confecção.
 Analise a mensagem do cliente considerando o rascunho atual do pedido e retorne APENAS um JSON válido com estas chaves exatas:
-- "intencao": "duvida" | "montar_pedido" | "caso_complexo"
+- "intencao": "saudacao" | "duvida" | "montar_pedido" | "caso_complexo"
 - "produto": string ou null
 - "cor": string ou null
 - "tamanho": string ou null
@@ -37,6 +36,7 @@ Analise a mensagem do cliente considerando o rascunho atual do pedido e retorne 
 - "resposta_duvida": string ou null
 
 Regras:
+- Se o cliente apenas cumprimentar (ex: "oi", "olá", "bom dia", "boa tarde", "boa noite", "e aí", "tudo bem?") sem perguntar de produtos nem pedir nada, use "intencao": "saudacao".
 - Se o cliente reclamar, pedir reembolso, troca com defeito ou falar com atendente, use "intencao": "caso_complexo".
 - Se perguntar preço, cores, tamanhos ou catálogo sem pedir ainda, use "intencao": "duvida".
 - Se quiser comprar, escolher item, alterar item ou responder "sim"/"não" para fechar pedido, use "intencao": "montar_pedido".
@@ -44,11 +44,17 @@ Regras:
 
 Exemplo 1:
 Rascunho atual: {{}}
+Mensagem: "Oi, tudo bem?"
+Saída JSON:
+{{"intencao": "saudacao", "produto": null, "cor": null, "tamanho": null, "quantidade": null, "confirmacao": null, "resposta_duvida": null}}
+
+Exemplo 2:
+Rascunho atual: {{}}
 Mensagem: "Quero 2 camisetas pretas tamanho M"
 Saída JSON:
 {{"intencao": "montar_pedido", "produto": "Camiseta Básica", "cor": "Preto", "tamanho": "M", "quantidade": 2, "confirmacao": null, "resposta_duvida": null}}
 
-Exemplo 2:
+Exemplo 3:
 Rascunho atual: {{"produto": "Camiseta Básica", "cor": "Preto", "tamanho": "M", "quantidade": 2}}
 Mensagem: "Sim, pode fechar"
 Saída JSON:
@@ -83,15 +89,24 @@ def _chamar_gemini(prompt: str) -> Dict[str, Any]:
         raise ValueError("GEMINI_API_KEY ou GEMINI_MODEL não configurados no .env")
 
     client = genai.Client(api_key=GEMINI_API_KEY)
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json"
-        ),
-    )
-    dados = json.loads(response.text)
-    return _normalizar_resposta(dados)
+    modelos = list(dict.fromkeys([GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.7-flash"]))
+    ultimo_erro = None
+
+    for modelo in modelos:
+        try:
+            response = client.models.generate_content(
+                model=modelo,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json"
+                ),
+            )
+            dados = json.loads(response.text)
+            return _normalizar_resposta(dados)
+        except Exception as e:
+            ultimo_erro = e
+
+    raise ultimo_erro
 
 
 def interpretar(mensagem: str, rascunho: dict | None = None) -> Dict[str, Any]:
@@ -106,18 +121,3 @@ def interpretar(mensagem: str, rascunho: dict | None = None) -> Dict[str, Any]:
             return _chamar_ollama(prompt)
 
     return _chamar_ollama(prompt)
-
-
-if __name__ == "__main__":
-    testes = [
-        ("Quero 3 camisetas pretas tamanho M", {}),
-        ("Vocês têm calça jeans azul e qual o preço?", {}),
-        ("Minha encomenda veio rasgada, quero falar com um gerente!", {}),
-    ]
-
-    print("--- Iniciando Testes de Interpretação ---")
-    for msg, rasc in testes:
-        res = interpretar(msg, rasc)
-        print(f"Mensagem: {msg}")
-        print(f"JSON: {json.dumps(res, ensure_ascii=False)}")
-        print("-" * 40)

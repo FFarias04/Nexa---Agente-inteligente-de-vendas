@@ -32,35 +32,32 @@ def limpar_tamanho(tam: str) -> str:
             t = t[len(prefixo):].strip()
     return t
 
+def nome_bate(nome_banco: str, nome_cliente: str) -> bool:
+    b = normalizar(nome_banco)
+    c = normalizar(nome_cliente)
+    if not b or not c:
+        return False
+    if c in b or b in c:
+        return True
+    tokens_b = {p.rstrip("s") for p in b.split() if p}
+    tokens_c = {p.rstrip("s") for p in c.split() if p}
+    return bool(tokens_c) and tokens_c.issubset(tokens_b)
+
+
 def buscar_produtos_por_nome(db: Session, nome: str):
-    alvo = normalizar(nome)
-    return [p for p in db.query(Produto).all() if alvo in normalizar(p.nome)]
+    return [p for p in db.query(Produto).all() if nome_bate(p.nome, nome)]
+
 
 def buscar_produto_exato(db: Session, nome: str, cor: str, tamanho: str):
-    nome_alvo = normalizar(nome)
     tam_alvo = limpar_tamanho(tamanho)
     for p in db.query(Produto).all():
         if (
-            nome_alvo in normalizar(p.nome)
+            nome_bate(p.nome, nome)
             and cor_bate(p.cor, cor)
             and limpar_tamanho(p.tamanho) == tam_alvo
         ):
             return p
     return None
-
-
-def buscar_produto_exato(db: Session, nome: str, cor: str, tamanho: str):
-    nome_alvo = normalizar(nome)
-    tam_alvo = normalizar(tamanho)
-    for p in db.query(Produto).all():
-        if (
-            nome_alvo in normalizar(p.nome)
-            and cor_bate(p.cor, cor)
-            and normalizar(p.tamanho) == tam_alvo
-        ):
-            return p
-    return None
-
 
 def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
     conversa = db.query(Conversa).filter(Conversa.telefone == telefone).first()
@@ -78,6 +75,12 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
     intencao = resultado_llm.get("intencao")
     confirmacao = resultado_llm.get("confirmacao")
     texto_limpo = texto.strip().lower()
+
+    saudacoes = ["oi", "ola", "olá", "bom dia", "boa tarde", "boa noite", "e ai", "e aí", "opa", "salve", "tudo bem", "tudo bem?"]
+    if intencao == "saudacao" or (conversa.estado == "inicio" and texto_limpo in saudacoes):
+        db.add(Log(telefone=telefone, evento="SAUDACAO", detalhes=f"Saudação: {texto}"))
+        db.commit()
+        return "Olá! Bem-vindo à nossa loja! Posso te mostrar nosso catálogo, informar preços ou anotar seu pedido. Como posso ajudar?"
 
     if intencao == "caso_complexo":
         conversa.atendimento_humano = True
