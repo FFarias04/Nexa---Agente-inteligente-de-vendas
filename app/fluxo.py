@@ -80,9 +80,9 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
             else:
                 resposta = f"Não encontrei '{produto_nome}' no catálogo."
         else:
-            produtos = db.query(Produto).limit(5).all()
+            produtos = db.query(Produto).all()
             linhas = [f"- {p.nome} ({p.cor}/{p.tamanho}): R${p.preco:.2f}" for p in produtos]
-            resposta = "Alguns itens do nosso catálogo:\n" + "\n".join(linhas)
+            resposta = "Itens do nosso catálogo:\n" + "\n".join(linhas)
 
         db.add(Log(telefone=telefone, evento="DUVIDA", detalhes=f"Pergunta: {texto}"))
         db.commit()
