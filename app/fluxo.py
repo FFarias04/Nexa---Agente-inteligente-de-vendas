@@ -1,7 +1,65 @@
 import json
+import unicodedata
 from sqlalchemy.orm import Session
 from app.db import Produto, Pedido, ItemPedido, Conversa, Log
 from app.llm import interpretar
+
+
+def normalizar(texto: str) -> str:
+    if not texto:
+        return ""
+    sem_acento = "".join(
+        c for c in unicodedata.normalize("NFD", str(texto))
+        if unicodedata.category(c) != "Mn"
+    )
+    return sem_acento.lower().strip()
+
+
+def cor_bate(cor_banco: str, cor_cliente: str) -> bool:
+    b = normalizar(cor_banco)
+    c = normalizar(cor_cliente)
+    if not b or not c:
+        return False
+    if c in b or b in c:
+        return True
+    return len(b) >= 4 and len(c) >= 4 and b[:4] == c[:4]
+
+
+def limpar_tamanho(tam: str) -> str:
+    t = normalizar(tam)
+    for prefixo in ["tamanho ", "tam. ", "tam ", "numero ", "num. ", "num "]:
+        if t.startswith(prefixo):
+            t = t[len(prefixo):].strip()
+    return t
+
+def buscar_produtos_por_nome(db: Session, nome: str):
+    alvo = normalizar(nome)
+    return [p for p in db.query(Produto).all() if alvo in normalizar(p.nome)]
+
+def buscar_produto_exato(db: Session, nome: str, cor: str, tamanho: str):
+    nome_alvo = normalizar(nome)
+    tam_alvo = limpar_tamanho(tamanho)
+    for p in db.query(Produto).all():
+        if (
+            nome_alvo in normalizar(p.nome)
+            and cor_bate(p.cor, cor)
+            and limpar_tamanho(p.tamanho) == tam_alvo
+        ):
+            return p
+    return None
+
+
+def buscar_produto_exato(db: Session, nome: str, cor: str, tamanho: str):
+    nome_alvo = normalizar(nome)
+    tam_alvo = normalizar(tamanho)
+    for p in db.query(Produto).all():
+        if (
+            nome_alvo in normalizar(p.nome)
+            and cor_bate(p.cor, cor)
+            and normalizar(p.tamanho) == tam_alvo
+        ):
+            return p
+    return None
 
 
 def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
@@ -29,11 +87,12 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
 
     if conversa.estado == "aguardando_confirmacao":
         if confirmacao == "sim" or texto_limpo in ["sim", "s", "confirmo", "pode fechar", "ok"]:
-            prod = db.query(Produto).filter(
-                Produto.nome.ilike(f"%{rascunho_dict['produto']}%"),
-                Produto.cor.ilike(f"%{rascunho_dict['cor']}%"),
-                Produto.tamanho.ilike(f"%{rascunho_dict['tamanho']}%")
-            ).first()
+            prod = buscar_produto_exato(
+                db,
+                rascunho_dict.get("produto", ""),
+                rascunho_dict.get("cor", ""),
+                rascunho_dict.get("tamanho", ""),
+            )
 
             qtd = int(rascunho_dict["quantidade"])
             if not prod or prod.estoque < qtd:
@@ -53,7 +112,7 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
                 pedido_id=novo_pedido.id,
                 produto_id=prod.id,
                 quantidade=qtd,
-                preco_unitario=prod.preco
+                preco_unitario=prod.preco,
             )
             db.add(item)
             db.add(Log(telefone=telefone, evento="PEDIDO_CONFIRMADO", detalhes=f"Pedido #{novo_pedido.id} - R${total:.2f}"))
@@ -73,7 +132,7 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
     if intencao == "duvida":
         produto_nome = resultado_llm.get("produto")
         if produto_nome:
-            produtos = db.query(Produto).filter(Produto.nome.ilike(f"%{produto_nome}%")).all()
+            produtos = buscar_produtos_por_nome(db, produto_nome)
             if produtos:
                 linhas = [f"- {p.nome} ({p.cor}, Tam {p.tamanho}): R${p.preco:.2f} (Estoque: {p.estoque})" for p in produtos]
                 resposta = "Encontrei estas opções:\n" + "\n".join(linhas)
@@ -110,11 +169,7 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
         tam_alvo = rascunho_dict["tamanho"]
         qtd_alvo = int(rascunho_dict["quantidade"])
 
-        prod = db.query(Produto).filter(
-            Produto.nome.ilike(f"%{prod_nome}%"),
-            Produto.cor.ilike(f"%{cor_alvo}%"),
-            Produto.tamanho.ilike(f"%{tam_alvo}%")
-        ).first()
+        prod = buscar_produto_exato(db, prod_nome, cor_alvo, tam_alvo)
 
         if not prod:
             conversa.estado = "coletando"
@@ -122,10 +177,7 @@ def processar_fluxo(db: Session, telefone: str, texto: str) -> str:
             return f"Não encontrei {prod_nome} na cor {cor_alvo} e tamanho {tam_alvo}. Quer tentar outra cor ou tamanho?"
 
         if prod.estoque < qtd_alvo:
-            outras_opcoes = db.query(Produto).filter(
-                Produto.nome.ilike(f"%{prod_nome}%"),
-                Produto.estoque > 0
-            ).all()
+            outras_opcoes = [p for p in buscar_produtos_por_nome(db, prod_nome) if p.estoque > 0]
             sugestoes = ", ".join([f"{p.cor}/{p.tamanho}" for p in outras_opcoes]) or "nenhuma no momento"
             conversa.estado = "coletando"
             db.commit()
