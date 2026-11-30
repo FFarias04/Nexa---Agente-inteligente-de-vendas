@@ -44,6 +44,19 @@ try:
                 "Data": data_val.strftime("%d/%m/%Y %H:%M") if data_val else "N/A",
             })
         st.dataframe(pd.DataFrame(data_pedidos), use_container_width=True)
+
+        pedidos_confirmados = [p for p in pedidos if p.status == "confirmado"]
+        if pedidos_confirmados:
+            col_sel, col_btn, _ = st.columns([2, 1, 2], vertical_alignment="bottom")
+            opcoes = {f"Pedido #{p.id} - {p.telefone} (R${p.total:.2f})": p.id for p in pedidos_confirmados}
+            escolhido = col_sel.selectbox("Atualizar status de envio:", list(opcoes.keys()))
+            if col_btn.button("🚚 Marcar como Enviado", use_container_width=True):
+                ped = db.query(Pedido).filter(Pedido.id == opcoes[escolhido]).first()
+                if ped:
+                    ped.status = "enviado"
+                    db.add(Log(telefone=ped.telefone, evento="PEDIDO_ENVIADO", detalhes=f"Pedido #{ped.id} marcado como enviado."))
+                    db.commit()
+                    st.rerun()
     else:
         st.info("Nenhum pedido registrado ainda.")
 
